@@ -1,0 +1,14 @@
+# Rust build output
+/target/
+
+# Node / Frontend dependencies & dev artifacts
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
