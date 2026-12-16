@@ -955,33 +955,42 @@ impl StrongholdGenerator {
             };
             calls += total_in_chunk - interior_in_chunk;
 
-            // Add chest loot table `nextLong()` calls (1 call per chest inside chunkBB)
+            // Add piece-specific extra RNG calls inside postProcess:
+            // - WorldgenRandom.nextLong() (used by createChest) calls next(32) TWICE = 2 RNG steps!
+            // - Straight calls maybeGenerateBlock(0.1F) 4 times unconditionally for wall torches.
+            // - PrisonHall calls generateBox(skipAir=false, SMOOTH_STONE_SELECTOR) for two 1x3x3 cell walls (18 calls).
             match p.piece_type {
+                PieceType::Straight => {
+                    calls += 4;
+                }
+                PieceType::PrisonHall => {
+                    calls += 18;
+                }
                 PieceType::ChestCorridor => {
                     let cx = p.world_x(3, 3);
                     let cz = p.world_z(3, 3);
                     if cx >= c_min_x && cx <= c_max_x && cz >= c_min_z && cz <= c_max_z {
-                        calls += 1;
+                        calls += 2;
                     }
                 }
                 PieceType::RoomCrossing if p.extra == 2 => {
-                    let cx = p.world_x(5, 5);
-                    let cz = p.world_z(5, 5);
+                    let cx = p.world_x(3, 8);
+                    let cz = p.world_z(3, 8);
                     if cx >= c_min_x && cx <= c_max_x && cz >= c_min_z && cz <= c_max_z {
-                        calls += 1;
+                        calls += 2;
                     }
                 }
                 PieceType::Library => {
                     let cx1 = p.world_x(3, 5);
                     let cz1 = p.world_z(3, 5);
                     if cx1 >= c_min_x && cx1 <= c_max_x && cz1 >= c_min_z && cz1 <= c_max_z {
-                        calls += 1;
+                        calls += 2;
                     }
                     if p.extra != 0 {
                         let cx2 = p.world_x(12, 1);
                         let cz2 = p.world_z(12, 1);
                         if cx2 >= c_min_x && cx2 <= c_max_x && cz2 >= c_min_z && cz2 <= c_max_z {
-                            calls += 1;
+                            calls += 2;
                         }
                     }
                 }
@@ -1043,6 +1052,22 @@ pub fn roll_portal_chunk_eyes(
 mod tests {
     use super::*;
     use crate::mc::cubiomes::CubiomesGenerator;
+
+    #[test]
+    fn test_verified_7_eye_shared_chunk_split_portal() {
+        // Real-world regression seed: Stronghold #85 (-13968, 1, -14165) spans 2 chunks
+        // with a ChestCorridor overlapping chunk (-873, -886). Must report exact 7/12 eyes.
+        let seed = -6979438443791833367i64;
+        let mc = McVersion::Mc1_21_4;
+        let g = CubiomesGenerator::new(mc, seed);
+        let sh = g.find_strongholds(85)[84];
+        let mut sh_gen = StrongholdGenerator::new();
+        sh_gen.generate(seed, sh.chunk_x, sh.chunk_z, mc, false);
+        let portal = sh_gen.solve_portal(seed, mc).expect("portal room must exist");
+        assert_eq!((portal.portal_x, portal.portal_y, portal.portal_z), (-13968, 1, -14165));
+        assert_eq!(portal.chunks_spanned, 2);
+        assert_eq!(portal.eye_count, 7);
+    }
 
     #[test]
     fn test_two_verified_12_eye_seeds_end_to_end() {
