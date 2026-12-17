@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Flame,
   Crosshair,
+  Map,
 } from 'lucide-react';
 import { eyeTierColor, type PortalInfo } from '../types';
 
@@ -15,6 +16,7 @@ interface PortalDetailProps {
   portal: PortalInfo;
   onClose: () => void;
   onFocusMap: (portal: PortalInfo) => void;
+  onOpenBlueprint: (portal: PortalInfo) => void;
 }
 
 /**
@@ -37,6 +39,7 @@ export const PortalDetail: React.FC<PortalDetailProps> = ({
   portal,
   onClose,
   onFocusMap,
+  onOpenBlueprint,
 }) => {
   const [copiedKey, setCopiedKey] = useState<'tp' | 'nether' | null>(null);
   const tier = eyeTierColor(portal.eye_count, portal.pre_lit);
@@ -261,6 +264,16 @@ export const PortalDetail: React.FC<PortalDetailProps> = ({
             <span>Nether</span>
           </button>
         </div>
+
+        {/* Open Stronghold Blueprint */}
+        <button
+          type="button"
+          onClick={() => onOpenBlueprint(portal)}
+          className="w-full h-8 px-3 rounded-lg bg-[#131d2b] hover:bg-[#1a283b] border border-teal-500/35 text-teal-200 font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Map className="w-3.5 h-3.5 text-teal-300" />
+          <span>Inspect Stronghold Blueprint (2D / 3D)</span>
+        </button>
       </div>
     </div>
   );

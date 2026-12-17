@@ -29,7 +29,8 @@ const HORIZONTAL: [Direction; 4] = [
     Direction::West,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum PieceType {
     Straight = 0,
@@ -47,7 +48,27 @@ pub enum PieceType {
     None = 12,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+impl PieceType {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Straight => "Corridor",
+            Self::PrisonHall => "Prison Hall",
+            Self::LeftTurn => "Left Turn",
+            Self::RightTurn => "Right Turn",
+            Self::RoomCrossing => "Room Crossing",
+            Self::StraightStairsDown => "Straight Stairs",
+            Self::StairsDown => "Spiral Staircase",
+            Self::FiveCrossing => "Five-Way Crossing",
+            Self::ChestCorridor => "Chest Corridor",
+            Self::Library => "Library",
+            Self::PortalRoom => "End Portal Room",
+            Self::FillerCorridor => "Filler Corridor",
+            Self::None => "Unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct BoundingBox {
     pub min_x: i32,
     pub min_y: i32,
@@ -169,6 +190,7 @@ pub struct Piece {
     pub bb: BoundingBox,
     pub orientation: Direction,
     pub extra: i32,
+    pub parent_idx: Option<usize>,
 }
 
 impl Default for Piece {
@@ -179,6 +201,7 @@ impl Default for Piece {
             bb: BoundingBox::default(),
             orientation: Direction::North,
             extra: 0,
+            parent_idx: None,
         }
     }
 }
@@ -258,6 +281,54 @@ pub const FRAME_LOCAL_COORDS: [(i32, i32); 12] = [
     (7, 9),  (7, 10), (7, 11), // 9..11: Right side (facing West)
 ];
 
+/// Full stronghold room blueprint for the interactive 2D/3D Floorplan Viewer.
+#[derive(Debug, Clone, Serialize)]
+pub struct BlueprintChest {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub kind: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BlueprintPiece {
+    pub index: usize,
+    pub piece_type: PieceType,
+    pub label: &'static str,
+    pub bb: BoundingBox,
+    pub orientation: &'static str,
+    pub depth: i32,
+    pub parent_index: Option<usize>,
+    pub is_start: bool,
+    pub is_portal_room: bool,
+    pub on_portal_path: bool,
+    pub chests: Vec<BlueprintChest>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StrongholdBlueprint {
+    pub seed: String,
+    pub mc_version: String,
+    pub start_chunk_x: i32,
+    pub start_chunk_z: i32,
+    pub start_x: i32,
+    pub start_y: i32,
+    pub start_z: i32,
+    pub portal_x: i32,
+    pub portal_y: i32,
+    pub portal_z: i32,
+    pub eye_count: u8,
+    pub eye_mask: u16,
+    pub pre_lit: bool,
+    pub exact_guaranteed: bool,
+    pub bounds: BoundingBox,
+    pub total_pieces: usize,
+    pub total_libraries: usize,
+    pub total_chests: usize,
+    pub path_indices: Vec<usize>,
+    pub pieces: Vec<BlueprintPiece>,
+}
+
 /// Solved End Portal details for a single Stronghold.
 #[derive(Debug, Clone)]
 pub struct SolvedPortal {
@@ -290,6 +361,7 @@ pub struct StrongholdGenerator {
     start_z: i32,
     pub portal_room_idx: Option<usize>,
     generation_stopped: bool,
+    current_parent: Option<usize>,
 }
 
 impl StrongholdGenerator {
@@ -306,6 +378,7 @@ impl StrongholdGenerator {
             start_z: 0,
             portal_room_idx: None,
             generation_stopped: false,
+            current_parent: None,
         }
     }
 
@@ -319,6 +392,7 @@ impl StrongholdGenerator {
         self.pending.clear();
         self.portal_room_idx = None;
         self.generation_stopped = false;
+        self.current_parent = None;
     }
 
     /// Generates the complete vanilla stronghold layout and returns the attempt count.
@@ -353,15 +427,18 @@ impl StrongholdGenerator {
                 bb,
                 orientation: dir,
                 extra: 1, // isSource = true
+                parent_idx: None,
             };
             self.pieces.push(start_piece);
 
+            self.current_parent = Some(0);
             self.add_children(start_piece, &mut rng, stop_at_portal);
 
             while !self.pending.is_empty() && !(stop_at_portal && self.portal_room_idx.is_some()) {
                 let idx = rng.next_int_bounded(self.pending.len() as i32) as usize;
                 let piece_idx = self.pending.remove(idx);
                 let piece = self.pieces[piece_idx];
+                self.current_parent = Some(piece_idx);
                 self.add_children(piece, &mut rng, stop_at_portal);
             }
 
@@ -508,6 +585,7 @@ impl StrongholdGenerator {
             bb,
             orientation: dir,
             extra,
+            parent_idx: self.current_parent,
         }
     }
 
@@ -643,6 +721,7 @@ impl StrongholdGenerator {
                         bb: final_bb,
                         orientation: dir,
                         extra: 0,
+                        parent_idx: self.current_parent,
                     });
                 }
                 return;
@@ -909,6 +988,140 @@ impl StrongholdGenerator {
             chunks_spanned: unique_len as u8,
             exact_guaranteed: all_clean,
             piece_count: self.pieces.len() as u16,
+        })
+    }
+
+    /// Builds a full interactive room-by-room Stronghold Blueprint including shortest path
+    /// from the starter staircase (`pieces[0]`) to the End Portal Room and all chest locations.
+    pub fn build_blueprint(
+        &self,
+        world_seed: i64,
+        start_chunk_x: i32,
+        start_chunk_z: i32,
+        mc: McVersion,
+    ) -> Option<StrongholdBlueprint> {
+        let portal_idx = self.portal_room_idx?;
+        let solved = self.solve_portal(world_seed, mc)?;
+        if self.pieces.is_empty() {
+            return None;
+        }
+
+        // Trace exact tree path from PortalRoom back to Starter Staircase (index 0)
+        let mut path_indices = Vec::new();
+        let mut cursor = Some(portal_idx);
+        let mut guard = 0;
+        while let Some(idx) = cursor {
+            path_indices.push(idx);
+            if idx == 0 || guard > MAX_PIECES {
+                break;
+            }
+            cursor = self.pieces[idx].parent_idx;
+            guard += 1;
+        }
+        path_indices.reverse();
+
+        let mut on_path = vec![false; self.pieces.len()];
+        for &idx in &path_indices {
+            if idx < on_path.len() {
+                on_path[idx] = true;
+            }
+        }
+
+        let mut bounds = self.pieces[0].bb;
+        let mut total_libraries = 0usize;
+        let mut total_chests = 0usize;
+        let mut out_pieces = Vec::with_capacity(self.pieces.len());
+
+        for (i, p) in self.pieces.iter().enumerate() {
+            bounds.min_x = bounds.min_x.min(p.bb.min_x);
+            bounds.min_y = bounds.min_y.min(p.bb.min_y);
+            bounds.min_z = bounds.min_z.min(p.bb.min_z);
+            bounds.max_x = bounds.max_x.max(p.bb.max_x);
+            bounds.max_y = bounds.max_y.max(p.bb.max_y);
+            bounds.max_z = bounds.max_z.max(p.bb.max_z);
+
+            let mut chests = Vec::new();
+            match p.piece_type {
+                PieceType::ChestCorridor => {
+                    chests.push(BlueprintChest {
+                        x: p.world_x(3, 3),
+                        y: p.world_y(2),
+                        z: p.world_z(3, 3),
+                        kind: "Corridor Chest",
+                    });
+                }
+                PieceType::RoomCrossing if p.extra == 2 => {
+                    chests.push(BlueprintChest {
+                        x: p.world_x(3, 8),
+                        y: p.world_y(4),
+                        z: p.world_z(3, 8),
+                        kind: "Storeroom Chest",
+                    });
+                }
+                PieceType::Library => {
+                    total_libraries += 1;
+                    chests.push(BlueprintChest {
+                        x: p.world_x(3, 5),
+                        y: p.world_y(3),
+                        z: p.world_z(3, 5),
+                        kind: "Library Chest",
+                    });
+                    if p.extra != 0 {
+                        chests.push(BlueprintChest {
+                            x: p.world_x(12, 1),
+                            y: p.world_y(8),
+                            z: p.world_z(12, 1),
+                            kind: "Upper Library Chest",
+                        });
+                    }
+                }
+                _ => {}
+            }
+            total_chests += chests.len();
+
+            out_pieces.push(BlueprintPiece {
+                index: i,
+                piece_type: p.piece_type,
+                label: if i == 0 {
+                    "Starter Staircase"
+                } else if p.piece_type == PieceType::Library && p.extra != 0 {
+                    "Grand Library (2-Floor)"
+                } else {
+                    p.piece_type.label()
+                },
+                bb: p.bb,
+                orientation: p.orientation.as_str(),
+                depth: p.depth,
+                parent_index: p.parent_idx,
+                is_start: i == 0,
+                is_portal_room: i == portal_idx,
+                on_portal_path: on_path[i],
+                chests,
+            });
+        }
+
+        let start = self.pieces[0];
+        Some(StrongholdBlueprint {
+            seed: world_seed.to_string(),
+            mc_version: mc.as_str().to_string(),
+            start_chunk_x,
+            start_chunk_z,
+            start_x: (start.bb.min_x + start.bb.max_x) / 2,
+            start_y: start.bb.min_y,
+            start_z: (start.bb.min_z + start.bb.max_z) / 2,
+            portal_x: solved.portal_x,
+            portal_y: solved.portal_y,
+            portal_z: solved.portal_z,
+            eye_count: solved.eye_count,
+            eye_mask: solved.eye_mask,
+            pre_lit: solved.pre_lit,
+            exact_guaranteed: solved.exact_guaranteed,
+            bounds,
+            total_pieces: out_pieces.len(),
+            total_libraries,
+            total_chests,
+            path_indices,
+            pieces: out_pieces,
         })
     }
 

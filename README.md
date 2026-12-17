@@ -1,84 +1,76 @@
 # T-Seedling
 
-**Ultra-fast Minecraft Java Edition biome map & 128 End Portal Eye-of-Ender analyzer**, powered by native C ([Cubiomes](https://github.com/Cubitect/cubiomes)) + multi-threaded Rust + a modern interactive HTML5 Canvas web UI embedded into a single binary.
+**Ultra-fast Minecraft Java Edition multi-dimension biome map, structure explorer, stronghold blueprint viewer, and GPU-accelerated End Portal Eye-of-Ender hunter** — powered by native C ([Cubiomes](https://github.com/Cubitect/cubiomes)), multi-threaded Rust, `wgpu` Vulkan/DX12 compute shaders, and React embedded into a single binary.
 
 ## Key Features
 
-- **Interactive Multi-Scale Biome Map** (like Seedfinder / Chunkbase)
-  - Native Cubiomes C tile renderer supporting zoom scales `1:1`, `1:4`, `1:16`, `1:64`, and `1:256` with seamless biome contours and in-memory LRU tile caching.
-  - Live cartographic HUD displaying Overworld `(X, Z)`, Nether `(X/8, Z/8)`, Chunk `(cX, cZ)`, and exact surface biome under the cursor.
-  - Toggleable overlays: **128 End Portals**, **Stronghold Rings 1–8**, **Coordinate Grid**, **World Spawn**, **Biome Contours**, and **Eye Count Labels**.
+- **Multi-Dimension Interactive Biome & Structure Map (Overworld · Nether · The End)**
+  - Native Cubiomes C tile renderer supporting zoom scales `1:1` through `1:256` with seamless biome contours and in-memory LRU caching.
+  - **Synced 8:1 Overworld ↔ Nether Camera**: switching between Overworld and Nether automatically converts map coordinates and zoom by `8×`, with optional **Linked End Portals (÷8)** overlaid onto the Nether map to plan Nether highways past Fortresses & Bastions.
+  - **20 Structure Overlays + Slime Chunks**: Villages, Ruined Portals, Desert Pyramids, Jungle Temples, Swamp Huts, Igloos, Pillager Outposts, Woodland Mansions, Ocean Monuments, Ancient Cities, Trail Ruins, Trial Chambers, Shipwrecks, Ocean Ruins, Buried Treasures, Slime Chunks, Nether Fortresses, Bastion Remnants, End Cities (highlighting **Elytra Ships**), and End Gateways.
 - **Exact 128 End Portal & Eye-of-Ender Solver**
-  - Computes all 128 biome-snapped Strongholds in parallel across all CPU cores.
-  - Simulates vanilla `StrongholdPieces` room layouts, exact `moveBelowSeaLevel` Y coordinates, and exact per-chunk `Xoroshiro128++` (`decoration_seed + 40019`, O(1) 760-step GF(2) jump) / `LegacyRandom` eye rolls across all 12 End Portal Frame blocks (including portals straddling chunk boundaries).
-  - Verified block-exact against known natural 12-eye pre-lit seeds:
+  - Parallelizes all 128 biome-snapped Strongholds across CPU cores.
+  - Simulates vanilla `StrongholdPieces` layouts, exact `moveBelowSeaLevel` Y coordinates, and exact per-chunk `Xoroshiro128++` (`decoration_seed + 40019`, O(1) 760-step GF(2) jump) / `LegacyRandom` eye rolls across all 12 End Portal Frame blocks (including split-chunk portals and overlapping prior rooms).
+  - Verified block-exact against real-world seeds:
     - `2040984539113960933` → `(1371, -2, 1419)` — **12/12 Pre-Lit**
     - `2598577000427963780` → `(633, -21, 1367)` — **12/12 Pre-Lit**
-  - Click any portal on the map or in the sorted sidebar list to smoothly fly to it and inspect its **visual 12-frame End Portal diagram**, copy `/tp @s X Y Z` or Nether coordinates, and see exact chunk cleanliness status.
-- **Built to Scale to Thousands / Millions of Seeds**
-  - Multi-threaded **Batch Scanner** available both in the Web UI and CLI.
-  - Uses a two-stage pipeline: ~2 µs all-valid-biomes fast pre-filter + O(1) 760-step Xoroshiro jump, followed by full Cubiomes biome-snap verification on every candidate hit.
-  - Supports **Java Edition 1.21.4, 1.21.1, 1.20.6, 1.19.4, 1.19.2, 1.18.2, and 1.16.1**, plus both 64-bit numeric and text seeds (exact Java `String.hashCode()`).
+    - `-6979438443791833367` → `(-13968, 1, -14165)` — **7/12** (split-chunk + overlapping `ChestCorridor`)
+- **Interactive Stronghold Blueprint Viewer (2D Top-Down & 3D Isometric Orbit)**
+  - Inspect any stronghold's complete room-by-room floorplan, starter staircase, libraries, chest coordinates, Y-level slice filter, and highlighted **shortest corridor path** straight from Starter Staircase to End Portal Room.
+- **Streaming Multi-Million Seed Hunter + GPU Turbo (`wgpu` Vulkan / DX12)**
+  - Live SSE streaming hunter with Pause, Resume, Stop, and composable filters (Min Eyes, Ring Scope, Max Portal Distance, Required Spawn Biome, Required Overworld Structure within radius, Required Nether Structure within radius).
+  - **GPU Compute Mode** (`portal_eyes.wgsl`): evaluates all 65,536 upper-16-bit world seeds per clean 48-bit layout in parallel on the GPU using a 64 KB L1-cached 760-step jump table, then verifies every hit with full Cubiomes biome snapping.
+- **Saved Seed Vault, Side-by-Side Compare & CSV/JSONL Export**
+  - Save seeds locally (`t-seedling-vault.json`) with custom labels, tags, and notes; compare up to 4 seeds side-by-side; export Vault, Hunter hits, or all 128 End Portals as `.csv` or `.jsonl`.
+- **Live Eye-of-Ender Triangulator (`F3 + C`)**
+  - Paste 2+ `F3 + C` lines (works with or without knowing the seed!) to plot throw rays on the map, triangulate the Starter Staircase chunk, and—when a seed is loaded—auto-match the exact End Portal Room offset so you can dig straight into the portal room.
 
 ## Benchmarks
 
-Measured in release mode on a single desktop CPU:
+Measured in release mode on a laptop with 16 CPU threads and an **NVIDIA GeForce RTX 3060 Laptop GPU (Vulkan)**:
 
 | Workload | Speed |
 | --- | --- |
-| Full single-seed analysis (Spawn + all 128 biome-snapped strongholds + exact End Portals & Eyes) | **~150 ms** |
-| Batch scan — **10,000 seeds** (Ring 1, Cubiomes-verified hits) | **~54 ms** (**~186,000 seeds/sec**, ~558k portals/sec) |
-| Batch scan — **1,000 seeds** (All 128 strongholds = 128,000 portals, Cubiomes-verified hits) | **~127 ms** (**~7,850 seeds/sec**, **>1,000,000 portals/sec**) |
+| Full single-seed analysis (Spawn + all 128 biome-snapped strongholds + exact End Portals & eyes) | **~153 ms** |
+| CPU Batch Scan — **10,000 seeds** (Ring 1, Cubiomes-verified hits) | **~54 ms** (**~186,000 seeds/sec**) |
+| CPU Batch Scan — **1,000 seeds** (All 128 strongholds = 128,000 portals, Cubiomes-verified) | **~127 ms** (**>1,000,000 portals/sec**) |
+| **GPU Hunter (`wgpu` Vulkan)** — **100,000,000 world seeds** (Ring 1, Cubiomes-verified 9+ eye hits) | **~130 ms** (**~771,000,000 seeds/sec**) |
 
 ## Quick Start
 
-### 1. Build from Source
+### Build from Source
 
 Prerequisites: [Rust](https://rustup.rs/) (with MSVC/GCC C toolchain) and [Node.js](https://nodejs.org/).
 
 ```bash
-# Build the frontend bundle (embedded into the Rust binary)
 cd frontend
 npm install
 npm run build
 cd ..
 
-# Build the unified native release executable
 cargo build --release
 ```
 
-### 2. Run the Web App
+### Run the Web App
 
 ```bash
-# Starts local server on http://127.0.0.1:3847 and opens your browser automatically
 ./target/release/t-seedling
 ```
 
-Or on Windows, simply double-click **`launch.bat`**.
+Or on Windows, double-click **`launch.bat`** (opens `http://127.0.0.1:3847` automatically).
 
-### 3. Headless CLI Mode (for scripting & mass scanning)
+### Headless CLI Mode
 
 ```bash
-# Inspect a single seed (prints all top End Portals sorted by Eyes of Ender)
+# Inspect a single seed
 t-seedling inspect 2040984539113960933 --top 15
 
-# Emit full JSON for downstream pipelines
-t-seedling inspect "T-Seedling" --mc 1.21.4 --json
+# CPU batch scan (10,000 seeds)
+t-seedling scan --count 10000 --min-eyes 6 --mode ring1
 
-# Scan 50,000 seeds for >= 7-eye portals in Ring 1 (Cubiomes-verified)
-t-seedling scan --count 50000 --min-eyes 7 --mode ring1
-
-# Scan 2,000 seeds across ALL 128 strongholds (256,000 portals)
-t-seedling scan --count 2000 --min-eyes 7 --mode all128 --only-exact
+# GPU-accelerated hunt across 100 million seeds for 9+ eye portals
+t-seedling gpu-hunt --seeds 100000000 --min-eyes 9
 ```
-
-## Architecture
-
-- `third_party/cubiomes/` — Vendored MIT-licensed [Cubitect/cubiomes](https://github.com/Cubitect/cubiomes) C library.
-- `c_bridge/` — Minimal C FFI layer exposing parallel stronghold candidate snapping, world spawn, and seamless contour-shaded biome tile rendering.
-- `src/mc/` — Rust engine (`rng.rs` with 16×256 byte-LUT O(1) 760-step Xoroshiro jump, `stronghold.rs` vanilla `StrongholdPieces` & 12-frame eye solver, `scanner.rs` Rayon parallel analyzer & two-stage turbo batch scanner).
-- `src/server/` — Axum HTTP API (`/api/analyze`, `/api/tile`, `/api/biome`, `/api/scan`, `/api/presets`) with concurrent LRU tile & analysis caches and embedded frontend assets (`rust-embed`).
-- `frontend/` — Vite + React + TypeScript + Tailwind CSS interactive map & inspector UI.
 
 ## License
 

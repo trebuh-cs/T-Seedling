@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  Download,
   Filter,
   Flame,
   Search,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { downloadTextFile } from '../api';
 import {
   eyeTierColor,
   type PortalInfo,
@@ -95,12 +97,38 @@ export const PortalList: React.FC<PortalListProps> = ({
             </p>
           </div>
 
-          {analysis && analysis.summary.pre_lit_count > 0 && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/40 shadow-[0_0_12px_rgba(251,191,36,0.25)]">
-              <Sparkles className="w-3 h-3" />
-              PRE-LIT!
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {analysis && analysis.summary.pre_lit_count > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/40 shadow-[0_0_12px_rgba(251,191,36,0.25)]">
+                <Sparkles className="w-3 h-3" />
+                PRE-LIT!
+              </span>
+            )}
+            {analysis && (
+              <button
+                type="button"
+                onClick={() => {
+                  const header =
+                    'rank,stronghold_id,ring,eyes,pre_lit,exact,portal_x,portal_y,portal_z,nether_x,nether_z,dist_origin,dist_spawn,biome\n';
+                  const rows = filteredPortals
+                    .map(
+                      (p, i) =>
+                        `${i + 1},${p.stronghold_index},${p.ring},${p.eye_count},${p.pre_lit},${p.exact_guaranteed},${p.portal_x},${p.portal_y},${p.portal_z},${p.nether_x},${p.nether_z},${p.dist_origin},${p.dist_spawn},"${p.biome_name}"`
+                    )
+                    .join('\n');
+                  downloadTextFile(
+                    `t-seedling-${analysis.seed}-portals.csv`,
+                    header + rows + '\n',
+                    'text/csv'
+                  );
+                }}
+                title="Export End Portals list as CSV"
+                className="p-1.5 rounded-lg bg-[#131b26] hover:bg-slate-800 border border-slate-700/70 text-slate-400 hover:text-teal-300 transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Interactive Eye Distribution Histogram (0..12) */}

@@ -248,6 +248,25 @@ fn skip_760_lut() -> &'static SkipByteLut {
     })
 }
 
+/// Returns the precomputed 16x256 (4096 entries) 760-step Xoroshiro128++ jump table
+/// packed as `[lo_low32, lo_high32, hi_low32, hi_high32]` for direct upload to GPU compute shaders.
+pub fn skip_760_lut_gpu_words() -> Vec<[u32; 4]> {
+    let lut = skip_760_lut();
+    let mut flat = Vec::with_capacity(16 * 256);
+    for byte_idx in 0..16 {
+        for val in 0..256 {
+            let (lo, hi) = lut[byte_idx][val];
+            flat.push([
+                lo as u32,
+                (lo >> 32) as u32,
+                hi as u32,
+                (hi >> 32) as u32,
+            ]);
+        }
+    }
+    flat
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

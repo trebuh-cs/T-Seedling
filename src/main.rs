@@ -1,6 +1,7 @@
 mod cli;
 mod mc;
 mod server;
+mod vault;
 
 use clap::Parser;
 use cli::{Cli, Commands};
@@ -38,6 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             json,
         }) => {
             cli::run_scan_cli(start, count, min_eyes, mode, &mc, only_exact, json);
+        }
+        Some(Commands::GpuHunt {
+            seeds,
+            min_eyes,
+            mc,
+        }) => {
+            cli::run_gpu_hunt_cli(seeds, min_eyes, &mc);
         }
     }
 

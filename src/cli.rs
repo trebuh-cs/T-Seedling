@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::mc::hunter::{HuntConfig, HuntState, HunterManager};
 use crate::mc::scanner::{analyze_seed_input, run_batch_scan, BatchScanRequest, ScanMode};
 use crate::mc::McVersion;
 
@@ -7,7 +10,7 @@ use crate::mc::McVersion;
 #[command(
     name = "t-seedling",
     version,
-    about = "Ultra-fast Minecraft biome map & End Portal Eye-of-Ender analyzer"
+    about = "Ultra-fast Minecraft biome map, structure viewer, stronghold blueprint, and GPU End Portal Eye analyzer"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -44,7 +47,7 @@ pub enum Commands {
         json: bool,
     },
 
-    /// High-speed multi-threaded batch scanner across thousands of seeds
+    /// High-speed multi-threaded CPU batch scanner across thousands of seeds
     Scan {
         /// Starting seed (random if omitted)
         #[arg(long)]
@@ -67,6 +70,19 @@ pub enum Commands {
         /// Output JSON
         #[arg(long)]
         json: bool,
+    },
+
+    /// GPU-accelerated (wgpu DX12/Vulkan) hunter for rare 8–12 eye portals
+    GpuHunt {
+        /// Total world seeds to evaluate on GPU (default 50,000,000)
+        #[arg(short, long, default_value_t = 50_000_000)]
+        seeds: u64,
+        /// Minimum Eyes of Ender required (default 8)
+        #[arg(long, default_value_t = 8)]
+        min_eyes: u8,
+        /// Minecraft version
+        #[arg(long, default_value = "1.21.4")]
+        mc: String,
     },
 }
 
@@ -180,5 +196,56 @@ pub fn run_scan_cli(
             h.portal_z,
             h.dist_origin
         );
+    }
+}
+
+pub fn run_gpu_hunt_cli(seeds: u64, min_eyes: u8, mc_str: &str) {
+    let manager = HunterManager::new();
+    let cfg = HuntConfig {
+        start_seed: None,
+        min_eyes,
+        mode: ScanMode::Ring1,
+        mc_version: Some(mc_str.to_string()),
+        only_exact: true,
+        max_portal_dist: None,
+        required_overworld_structure: None,
+        required_nether_structure: None,
+        required_spawn_biome: None,
+        use_gpu: true,
+        max_seeds: Some(seeds),
+        max_hits: Some(50),
+    };
+    let init = manager.start(cfg);
+    println!(
+        "GPU Hunt starting on {} [{}] | target={} seeds | min_eyes={}/12",
+        init.gpu_info.name, init.gpu_info.backend, seeds, min_eyes
+    );
+
+    loop {
+        std::thread::sleep(Duration::from_millis(120));
+        let snap = manager.snapshot();
+        if snap.state != HuntState::Running {
+            println!(
+                "Done! Evaluated {} world seeds in {:.1} ms — {:.2} M seeds/sec | Verified hits: {}",
+                snap.seeds_scanned,
+                snap.elapsed_ms,
+                snap.seeds_per_sec / 1_000_000.0,
+                snap.total_hits
+            );
+            for (i, h) in snap.hits.iter().take(20).enumerate() {
+                println!(
+                    "  #{:<2} seed={:<22} eyes={:>2}/12 [EXACT] R{} portal=({}, {}, {}) dist={:.0}m",
+                    i + 1,
+                    h.seed,
+                    h.max_eyes,
+                    h.ring,
+                    h.portal_x,
+                    h.portal_y,
+                    h.portal_z,
+                    h.dist_origin
+                );
+            }
+            break;
+        }
     }
 }
